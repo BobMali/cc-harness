@@ -8,6 +8,7 @@ import { pluginRoot, pluginVersion } from './meta.mjs';
 import { defaultExec } from './checks.mjs';
 import { diagnose } from './doctor.mjs';
 import { init, syncRules, syncCi, parseInitArgs } from './init.mjs';
+import { resolveProjectDir } from './root.mjs';
 
 const USAGE = `usage: harness <command>
 
@@ -69,7 +70,7 @@ export async function runHook(event, io, overrides = {}) {
   if (!EVENTS.has(event)) { io.stderr.write(`harness: unknown hook event "${event}"\n`); return 1; }
   const input = await readJson(io.stdin);
   if (!input) return 0;
-  const projectDir = io.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+  const projectDir = resolveProjectDir({ envDir: io.env.CLAUDE_PROJECT_DIR, input });
   const loaded = loadConfig(projectDir, overrides.presetsDir ? { presetsDir: overrides.presetsDir } : {});
   if (loaded.status === 'absent') return 0;
   if (loaded.status === 'invalid') {

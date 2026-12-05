@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeProject, makeDataDir } from './helpers/project.mjs';
@@ -78,4 +80,60 @@ test('empty or non-JSON stdin → silent exit 0', () => {
     const r = spawnSync(process.execPath, [BIN, 'hook', 'PreToolUse'], { input: '', encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: p.dir } });
     assert.equal(r.status, 0); assert.equal(r.stdout, '');
   } finally { p.cleanup(); }
+});
+
+// A checkout with a linked worktree nested under it, as Claude Code's worktrees are: the
+// session's CLAUDE_PROJECT_DIR stays the checkout while the edits land in the worktree.
+// Each project's check appends "<label>:<cwd>" to one log, so a test sees where it ran.
+function checkoutWithWorktree() {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-harness-log-')), 'checks.log');
+  const config = (label) => ({
+    version: 1,
+    project: { sourceGlobs: ['**/*.php'] },
+    checks: [{ name: 'where', cmd: `echo "${label}:$(pwd -P)" >> "${log}"`, fast: true }],
+    guards: { stop: { checks: ['where'] } },
+  });
+  const main = makeProject({ config: config('main'), files: { '.git/HEAD': 'ref: refs/heads/main\n' } });
+  const wtRel = '.claude/worktrees/wt';
+  main.write('.git/worktrees/wt/commondir', '../..\n');
+  main.write(`${wtRel}/.git`, `gitdir: ${path.join(main.dir, '.git/worktrees/wt')}\n`);
+  main.write(`${wtRel}/.claude/harness.json`, JSON.stringify(config('wt')));
+  const ran = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []);
+  return {
+    main, log, ran, config,
+    wt: fs.realpathSync(path.join(main.dir, wtRel)),
+    mainReal: fs.realpathSync(main.dir),
+    cleanup: () => { main.cleanup(); fs.rmSync(path.dirname(log), { recursive: true, force: true }); },
+  };
+}
+
+test('an edit in a linked worktree runs the checks of the worktree, in the worktree', () => {
+  const c = checkoutWithWorktree(); const d = makeDataDir();
+  try {
+    const file = path.join(c.wt, 'src/A.php');
+    const r = runHookCli('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: file }, session_id: 's1', cwd: c.wt }, { projectDir: c.main.dir, dataDir: d.dir });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(c.ran(), [`wt:${c.wt}`]);
+  } finally { c.cleanup(); d.cleanup(); }
+});
+
+test('the stop gate runs in the worktree that was edited, even from the checkout', () => {
+  const c = checkoutWithWorktree(); const d = makeDataDir();
+  try {
+    runHookCli('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: path.join(c.wt, 'src/A.php') }, session_id: 's1', cwd: c.wt }, { projectDir: c.main.dir, dataDir: d.dir });
+    fs.rmSync(c.log, { force: true });
+    const r = runHookCli('Stop', { session_id: 's1', cwd: c.main.dir }, { projectDir: c.main.dir, dataDir: d.dir });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(c.ran(), [`wt:${c.wt}`]);
+  } finally { c.cleanup(); d.cleanup(); }
+});
+
+test('an edit under a directory of another repository runs none of its checks', () => {
+  const c = checkoutWithWorktree(); const d = makeDataDir();
+  const foreign = makeProject({ config: c.config('foreign'), files: { '.git/HEAD': 'ref: refs/heads/main\n' } });
+  try {
+    const r = runHookCli('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: path.join(foreign.dir, 'B.php') }, session_id: 's1', cwd: c.main.dir }, { projectDir: c.main.dir, dataDir: d.dir });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(c.ran(), []);
+  } finally { foreign.cleanup(); c.cleanup(); d.cleanup(); }
 });

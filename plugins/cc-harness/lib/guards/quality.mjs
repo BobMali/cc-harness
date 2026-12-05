@@ -16,7 +16,7 @@ export function evaluate({ input, config, projectDir, dataDir, exec, fs }) {
   const { sourceGlobs, testGlobs, ignoreGlobs } = config.project;
   if (matchesAny(rel, ignoreGlobs)) return null;
   if (!matchesAny(rel, sourceGlobs) && !matchesAny(rel, testGlobs)) return null;
-  if (input.session_id) markDirty(dataDir, input.session_id, rel);
+  if (input.session_id) markDirty(dataDir, input.session_id, rel, projectDir);
   if (!isGuardEnabled(config, 'quality')) return null;
   const r = runChecks(selectChecks(config, { scope: config.guards.quality.scope }), { projectDir, exec, fs });
   return r.ok ? null : block(formatFailure(r.failed));

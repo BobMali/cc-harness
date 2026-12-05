@@ -67,3 +67,26 @@ test('a corrupt marker fails closed: stop gate blocks rather than releasing', ()
     assert.equal(dec.kind, 'block');
   } finally { p.cleanup(); d.cleanup(); }
 });
+
+test('a dirtied worktree that was removed since has nothing left to check', () => {
+  const p = makeProject({}); const d = makeDataDir();
+  try {
+    markDirty(d.dir, 'sess', 'a.ts', `${p.dir}/.claude/worktrees/gone`);
+    const ran = [];
+    const exec = (cmd, { cwd }) => { ran.push(cwd); return { status: 1, output: 'fail' }; };
+    assert.equal(run(p, d, cfg(), exec), null);
+    assert.deepEqual(ran, []);
+    assert.equal(readMarker(d.dir, 'sess'), null);
+  } finally { p.cleanup(); d.cleanup(); }
+});
+
+test('the stop gate also runs in the hook project when the session dirtied it', () => {
+  const p = makeProject({}); const d = makeDataDir();
+  try {
+    markDirty(d.dir, 'sess', 'a.ts', p.dir);
+    const ran = [];
+    const exec = (cmd, { cwd }) => { ran.push(cwd); return { status: 0, output: '' }; };
+    assert.equal(run(p, d, cfg(), exec), null);
+    assert.deepEqual(ran, [p.dir, p.dir]);
+  } finally { p.cleanup(); d.cleanup(); }
+});

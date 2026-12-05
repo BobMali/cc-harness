@@ -29,10 +29,17 @@ export function writeMarker(dataDir, sessionId, marker) {
   fs.renameSync(tmp, f);
 }
 
-export function markDirty(dataDir, sessionId, relFile) {
+// root is the project the file belongs to; the stop gate runs the checks of every root a
+// session dirtied, since one session can edit a checkout and its linked worktrees.
+export function markDirty(dataDir, sessionId, relFile, root) {
   const m = readMarker(dataDir, sessionId) ?? { dirty: false, blocks: 0, files: [] };
   m.dirty = true;
+  if (!Array.isArray(m.files)) m.files = [];
   if (relFile && !m.files.includes(relFile)) m.files.push(relFile);
+  if (root) {
+    if (!Array.isArray(m.roots)) m.roots = [];
+    if (!m.roots.includes(root)) m.roots.push(root);
+  }
   writeMarker(dataDir, sessionId, m);
 }
 
